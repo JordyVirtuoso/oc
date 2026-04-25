@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Rubik's Cube</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { overflow: hidden; background: #111; font-family: sans-serif; }
+canvas { display: block; }
+#info {
+  position: absolute;
+  bottom: 20px;
+  width: 100%;
+  text-align: center;
+  color: #666;
+  font-size: 14px;
+}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="info">3D Rubik's Cube — Shuffling Animation</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(4, 3.5, 5);
+camera.lookAt(0, 0, 0);
+
+const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setClearColor(0x111111);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+dirLight.position.set(5, 10, 7);
+scene.add(dirLight);
+
+const cubieSize = 0.95;
+const gap = 0.05;
+const cubeGroup = new THREE.Group();
+scene.add(cubeGroup);
+
+const faceColors = {
+  right:  0xcc2222,
+  left:   0xff8800,
+  top:    0xffffff,
+  bottom: 0xffdd00,
+  front:  0x0066cc,
+  back:   0x00aa44
+};
+
+function createCubie(x, y, z) {
+  const geom = new THREE.BoxGeometry(cubieSize, cubieSize, cubieSize);
+  const materials = [
+    new THREE.MeshPhongMaterial({ color: x === 1 ? faceColors.right : 0x111111 }),
+    new THREE.MeshPhongMaterial({ color: x === -1 ? faceColors.left : 0x111111 }),
+    new THREE.MeshPhongMaterial({ color: y === 1 ? faceColors.top : 0x111111 }),
+    new THREE.MeshPhongMaterial({ color: y === -1 ? faceColors.bottom : 0x111111 }),
+    new THREE.MeshPhongMaterial({ color: z === 1 ? faceColors.front : 0x111111 }),
+    new THREE.MeshPhongMaterial({ color: z === -1 ? faceColors.back : 0x111111 })
+  ];
+  return new THREE.Mesh(geom, materials);
+}
+
+const cubies = [];
+for (let x = -1; x <= 1; x++) {
+  for (let y = -1; y <= 1; y++) {
+    for (let z = -1; z <= 1; z++) {
+      const cubie = createCubie(x, y, z);
+      cubie.position.set(x * (cubieSize + gap), y * (cubieSize + gap), z * (cubieSize + gap));
+      cubies.push({ mesh: cubie, ix: x + 1, iy: y + 1, iz: z + 1 });
+      cubeGroup.add(cubie);
+    }
+  }
+}
+
+function getLayer(axis, value) {
+  return cubies.filter(c => {
+    const pos = c.mesh.position;
+    if (axis === 'x') return Math.abs(pos.x - value * (cubieSize + gap)) < 0.1;
+    if (axis === 'y') return Math.abs(pos.y - value * (cubieSize + gap)) < 0.1;
+    if (axis === 'z') return Math.abs(pos.z - value * (cubieSize + gap)) < 0.1;
+  });
+}
+
+function rotateFace(axis, layerValue, angle, duration) {
+  return new Promise(resolve => {
+    const layer = getLayer(axis, layerValue);
+    const pivot = new THREE.Group();
+    scene.add(pivot);
+    layer.forEach(c => pivot.attach(c.mesh));
+
+    const start = performance.now();
+    function animate() {
+      const t = Math.min((performance.now() - start) / duration, 1);
+      const eased = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+      const currentAngle = eased * angle;
+
+      if (axis === 'x') pivot.rotation.x = currentAngle;
+      else if (axis === 'y') pivot.rotation.y = currentAngle;
+      else pivot.rotation.z = currentAngle;
+
+      if (t < 1) requestAnimationFrame(animate);
+      else {
+        layer.forEach(c => {
+          scene.attach(c.mesh);
+          const pos = c.mesh.position;
+          const snap = v => Math.round(v / (cubieSize + gap)) * (cubieSize + gap);
+          c.mesh.position.set(snap(pos.x), snap(pos.y), snap(pos.z));
+        });
+        scene.remove(pivot);
+        resolve();
+      }
+    }
+    requestAnimationFrame(animate);
+  });
+}
+
+const moves = [
+  ['y', 1, Math.PI / 2], ['y', -1, -Math.PI / 2],
+  ['x', 1, Math.PI / 2], ['x', -1, -Math.PI / 2],
+  ['z', 1, Math.PI / 2], ['z', -1, -Math.PI / 2],
+  ['y', 1, Math.PI / 2], ['x', 1, -Math.PI / 2],
+  ['z', -1, Math.PI / 2], ['y', -1, -Math.PI / 2],
+  ['x', -1, Math.PI / 2], ['z', 1, -Math.PI / 2]
+];
+
+async function shuffle() {
+  for (let i = 0; i < moves.length; i++) {
+    await rotateFace(moves[i][0], moves[i][1], moves[i][2], 350);
+    await new Promise(r => setTimeout(r, 80));
+    if (i === moves.length - 1) {
+      await new Promise(r => setTimeout(r, 1200));
+      shuffle();
+    }
+  }
+}
+
+let autoRotate = true;
+let mouseX = 0, mouseY = 0;
+document.addEventListener('mousedown', () => autoRotate = false);
+document.addEventListener('mousemove', e => {
+  if (!autoRotate) {
+    mouseX += e.movementX * 0.005;
+    mouseY += e.movementY * 0.005;
+    mouseY = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, mouseY));
+  }
+});
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (autoRotate) {
+    cubeGroup.rotation.y += 0.003;
+    cubeGroup.rotation.x = Math.sin(Date.now() * 0.0005) * 0.3;
+  } else {
+    cubeGroup.rotation.y = mouseX;
+    cubeGroup.rotation.x = -mouseY;
+  }
+  renderer.render(scene, camera);
+}
+animate();
+shuffle();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
